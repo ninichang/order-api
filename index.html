@@ -1,0 +1,134 @@
+
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order cancellation</title>
+
+<h1>Order cancellation</h1>
+<form id="lookup">
+  <label for="order-id">Order ID</label>
+  <input id="order-id" placeholder="1001" required>
+  <button id="find">Find order</button>
+</form>
+<p id="status" role="status"></p>
+<button id="cancel" type="button" disabled>Cancel order</button>
+
+<script>
+  const form = document.querySelector("#lookup");
+  const input = document.querySelector("#order-id");
+  const find = document.querySelector("#find");
+  const cancel = document.querySelector("#cancel");
+  const message = document.querySelector("#status");
+  let order = null;
+
+  function orderUrl(id) {
+    return `/orders/${encodeURIComponent(id)}`;
+  }
+
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.detail || `Request failed (${response.status}).`);
+    }
+    return body;
+  }
+
+  function setBusy(busy) {
+    input.disabled = busy;
+    find.disabled = busy;
+    cancel.disabled = busy || !order?.can_cancel;
+  }
+
+  input.addEventListener("input", () => {
+    order = null;
+    message.textContent = "";
+    cancel.disabled = true;
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = input.value.trim();
+    order = null;
+
+    if (!id) {
+      message.textContent = "Enter an order ID.";
+      return;
+    }
+
+    setBusy(true);
+    message.textContent = "Looking up order…";
+
+    try {
+      order = await request(orderUrl(id));
+
+      if (order.can_cancel) {
+        message.textContent =
+          `Order ${order.order_id}: ${order.status}. ` +
+          "This order is eligible for cancellation. Select Cancel order to continue.";
+      } else if (order.status === "shipped") {
+        message.textContent =
+          `Order ${order.order_id} has shipped and can no longer be cancelled. ` +
+          "Please contact customer support for help.";
+      } else if (order.status === "delivered") {
+        message.textContent =
+          `Order ${order.order_id} has already been delivered and cannot be cancelled.`;
+      } else if (order.status === "cancelled") {
+        message.textContent =
+          `Order ${order.order_id} is already cancelled. No further action is needed.`;
+      } else {
+        message.textContent =
+          `Order ${order.order_id}: ${order.status}. Cancellation is unavailable.`;
+      }
+    } catch (error) {
+      message.textContent = `Lookup failed: ${error.message} Check the order ID and try again.`;
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  cancel.addEventListener("click", async () => {
+    if (!order?.can_cancel) return;
+
+    const id = order.order_id;
+
+    if (!window.confirm(
+      `You are about to cancel order ${id}.\n\n` +
+      "This action cannot be undone. Do you want to continue?"
+    )) return;
+
+    order = null;
+    setBusy(true);
+    message.textContent = `Cancelling order ${id}…`;
+
+    try {
+      await request(`${orderUrl(id)}/cancel`, { method: "POST" });
+
+      try {
+        order = await request(orderUrl(id));
+
+        if (order.status === "cancelled") {
+          message.textContent =
+            `Success! Order ${id} has been cancelled. ` +
+            "Your cancellation is confirmed.";
+        } else {
+          message.textContent =
+            `We submitted the cancellation request, but could not verify the result. ` +
+            `Please look up order ${id} again to check its latest status.`;
+        }
+      } catch {
+        message.textContent =
+          `The cancellation request was submitted, but we couldn't verify the result. ` +
+          `Please look up order ${id} again before trying to cancel it again.`;
+      }
+    } catch (error) {
+      message.textContent =
+        `We couldn't complete the cancellation: ${error.message} ` +
+        `Please look up order ${id} again to check its latest status.`;
+    } finally {
+      setBusy(false);
+    }
+  });
+</script>
+</html>
